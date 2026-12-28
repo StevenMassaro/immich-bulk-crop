@@ -2,6 +2,7 @@
 #!/usr/bin/env python3
 
 import argparse
+import json
 import os
 import sys
 import requests
@@ -18,6 +19,8 @@ def main():
                         help="Actually apply changes (default is dry run)")
     parser.add_argument("--overwrite", action="store_true",
                         help="Replace existing edits on target photos")
+    parser.add_argument("--debug", action="store_true",
+                        help="Print GET responses for troubleshooting")
 
     args = parser.parse_args()
 
@@ -36,11 +39,18 @@ def main():
     def get(path):
         response = session.get(base + path)
         response.raise_for_status()
-        return response.json()
+        data = response.json()
+        if args.debug:
+            print(f"DEBUG GET {path}:\n{json.dumps(data, indent=2)}",
+                  file=sys.stderr)
+        return data
 
     def put(path, body):
         response = session.put(base + path, json=body)
         response.raise_for_status()
+        if args.debug:
+            print(f"DEBUG PUT {path} ({response.status_code}):\n{response.text}",
+                  file=sys.stderr)
         return response
 
     # Retrieve album information.
