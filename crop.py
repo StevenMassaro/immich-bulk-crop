@@ -20,7 +20,7 @@ def main():
     parser.add_argument("--overwrite", action="store_true",
                         help="Replace existing edits on target photos")
     parser.add_argument("--debug", action="store_true",
-                        help="Print GET responses for troubleshooting")
+                        help="Print API responses for troubleshooting")
 
     args = parser.parse_args()
 
@@ -45,6 +45,15 @@ def main():
                   file=sys.stderr)
         return data
 
+    def post(path, body):
+        response = session.post(base + path, json=body)
+        response.raise_for_status()
+        data = response.json()
+        if args.debug:
+            print(f"DEBUG POST {path}:\n{json.dumps(data, indent=2)}",
+                  file=sys.stderr)
+        return data
+
     def put(path, body):
         response = session.put(base + path, json=body)
         response.raise_for_status()
@@ -53,17 +62,31 @@ def main():
                   file=sys.stderr)
         return response
 
-    # Retrieve album information.
-    album = get(f"/albums/{args.album_id}")
+    # Retrieve album assets using the v3 metadata search API.
+    assets = []
+    page = 1
+    page_size = 250
 
-    # Older Immich versions return album assets directly.
-    assets = album.get("assets", [])
+    while True:
+        result = post("/search/metadata", {
+            "albumIds": [args.album_id],
+            "page": page,
+            "size": page_size,
+            "withExif": True,
+        })
+
+        page_assets = result.get("assets", {}).get("items", [])
+        assets.extend(page_assets)
+
+        print(f"Retrieved page {page}: {len(page_assets)} assets")
+
+        if len(page_assets) < page_size:
+            break
+
+        page += 1
 
     if not assets:
-        sys.exit(
-            "No assets returned by album endpoint. "
-            "Your Immich version may require the v3 album search API."
-        )
+        sys.exit("No assets returned by album search API")
 
     reference = next(
         (a for a in assets if a["id"] == args.reference_id),
@@ -119,9 +142,8 @@ def main():
                 skipped += 1
                 continue
 
-            # Check image dimensions.
-            details = get(f"/assets/{asset_id}")
-            exif = details.get("exifInfo") or {}
+            # Check image dimensions from search results.
+            exif = asset.get("exifInfo") or {}
 
             width = exif.get("exifImageWidth") or exif.get("width")
             height = exif.get("exifImageHeight") or exif.get("height")
@@ -133,8 +155,9 @@ def main():
 
             if crop and width and height:
                 p = crop["parameters"]
-                if p["x"] + p["width"] > width or \
-                        p["y"] + p["height"] > height:
+
+                if (p["x"] + p["width"] > width or
+                        p["y"] + p["height"] > height):
                     print(f"SKIP {name}: crop exceeds image dimensions")
                     skipped += 1
                     continue
